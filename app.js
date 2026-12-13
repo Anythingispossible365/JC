@@ -186,8 +186,58 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 // ───────── student: questions ─────────
+async function passageUrls(pid) {
+  S.passages ??= {};
+  if (S.passages[pid]) return S.passages[pid];
+  const p = await q(sb.from('passages').select('*').eq('id', pid).single());
+  let urls = [];
+  if (p.images.length) {
+    const { data } = await sb.storage.from('passages').createSignedUrls(p.images, 3600);
+    urls = (data || []).map((d) => d.signedUrl);
+  }
+  return (S.passages[pid] = { title: p.title, urls });
+}
+async function readScreen(again = false) {
+  const R = S.run, Q = R.qs[R.qi];
+  const P = await passageUrls(Q.passage_id);
+  R.urls = P.urls;
+  view(`
+    <div class="row"><div class="progress"><div style="width:${Math.round((R.qi / R.qs.length) * 100)}%"></div></div>
+      <span class="small muted">Q${R.qi + 1} of ${R.qs.length}</span></div>
+    <div class="small muted">${esc(Q.subject)} · ${esc(Q.source || '')}</div>
+    <h1 style="font-size:22px">Read first: ${esc(P.title)}</h1>
+    ${P.urls.length ? P.urls.map((u, i) => `<img src="${esc(u)}" alt="Reading text, part ${i + 1}" style="width:100%;border-radius:12px;border:1px solid var(--line)">`).join('')
+      : '<div class="warn">This text hasn’t been added to the app yet. Read it in the printed paper, then continue. (A parent can add it from the parent screen.)</div>'}
+    <button class="primary" data-act="go">${again ? 'Back to the question' : 'I’ve read it: start the questions'}</button>
+    <div class="small muted center">Time on this question <span id="qt">0:00</span></div>`, {
+    go: () => { R.read = true; questionScreen(again ? R.fb : null); },
+  });
+  tickTimer();
+}
+function calcEval(expr) {
+  const s = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/π/g, '(Math.PI)').replace(/√\(/g, 'Math.sqrt(').replace(/√([0-9.]+)/g, 'Math.sqrt($1)').replace(/\^/g, '**');
+  if (/[^0-9+\-*/().MathPIsqrt ]/.test(s)) return 'Error';
+  try { const v = Function(`"use strict";return (${s})`)(); return Number.isFinite(v) ? +v.toPrecision(10) + '' : 'Error'; } catch { return 'Error'; }
+}
+const CALC_KEYS = ['7', '8', '9', '÷', '(', '4', '5', '6', '×', ')', '1', '2', '3', '−', '^', '0', '.', 'π', '+', '√', 'C', '⌫', '='];
+function setupCalc() {
+  const box = document.getElementById('calc'); if (!box) return;
+  const R = S.run, out = document.getElementById('calcOut');
+  const show = (res) => { out.innerHTML = (esc(R.calc || '') || '0') + (res !== undefined ? ` <span class="muted">= ${esc(res)}</span>` : ''); };
+  box.addEventListener('click', (e) => {
+    const k = e.target.closest('[data-ck]')?.dataset.ck; if (!k) return;
+    if (k === 'C') R.calc = ''; else if (k === '⌫') R.calc = (R.calc || '').slice(0, -1);
+    else if (k === '=') return show(calcEval(R.calc || ''));
+    else R.calc = (R.calc || '') + k;
+    show();
+  });
+  show();
+}
 function questionScreen(feedback = null) {
   const R = S.run, Q = R.qs[R.qi], part = Q.parts[R.pi];
+  if (Q.passage_id && !R.read) return readScreen();
+  R.fb = feedback;
+  const pimg = part.passage != null && R.urls?.[part.passage] ? `<img src="${esc(R.urls[part.passage])}" alt="The part of the text this question is about" style="width:100%;border-radius:10px;border:1px solid var(--line)">` : '';
   const prog = Math.round((R.qi / R.qs.length) * 100);
   const doneHtml = R.done.map((d) => `<div class="done-step"><span class="tick ${d.correct ? '' : 'x'}">${d.correct ? '✓' : '✕'}</span><span>${esc(d.label)}</span></div>`).join('');
   let body = '';
@@ -217,12 +267,13 @@ function questionScreen(feedback = null) {
     <div class="small muted">${esc(Q.subject)} · ${esc(Q.topic || '')} · ${esc(Q.level)} · ${esc(Q.source || '')}</div>
     <div class="card"><div style="font-size:${Q.subject === 'Maths' ? '20px' : '15px'};font-weight:600;line-height:1.4">${esc(Q.body)}</div></div>
     ${doneHtml ? `<div style="display:flex;flex-direction:column;gap:6px">${doneHtml}</div>` : ''}
-    <div class="card focus"><div class="small" style="font-weight:600;color:var(--brand)">Step ${R.pi + 1} of ${Q.parts.length} · ${esc(part.prompt)}</div>${body}</div>
+    <div class="card focus">${pimg}<div class="small" style="font-weight:600;color:var(--brand)">Step ${R.pi + 1} of ${Q.parts.length} · ${esc(part.prompt)}</div>${body}</div>
     ${fb}
-    ${Q.subject === 'Maths' ? `<canvas class="scratch" id="scratch" aria-label="Scratch pad"></canvas><div class="small muted center">Scratch pad · not marked</div>` : ''}
-    <div class="grid3">
-      <button data-act="calc">Calculator</button>
-      <button data-act="clear" ${Q.subject === 'Maths' ? '' : 'disabled'}>Clear pad</button>
+    ${Q.subject === 'Maths' ? `<div class="card" id="calc"><div class="small muted">Calculator</div><div class="answer-display" id="calcOut">0</div>
+      <div class="keypad">${CALC_KEYS.map((k) => `<button type="button" data-ck="${k}" ${k === '=' ? 'class="solid" style="grid-column:span 3"' : ''}>${k}</button>`).join('')}</div></div>
+      <canvas class="scratch" id="scratch" aria-label="Scratch pad"></canvas><div class="small muted center">Scratch pad · not marked</div>` : ''}
+    <div class="grid2">
+      ${Q.subject === 'Maths' ? '<button data-act="clear">Clear pad</button>' : `<button data-act="reread" ${Q.passage_id ? '' : 'disabled'}>Re-read text</button>`}
       <button data-act="pause" ${R.pauses ? '' : 'disabled'}>Pause (${R.pauses})</button>
     </div>
     <div class="small muted center">Time on this question <span id="qt">0:00</span></div>`, {
@@ -230,12 +281,12 @@ function questionScreen(feedback = null) {
     key: (el) => { const k = el.dataset.k; R.input = k === '⌫' ? (R.input ?? '').slice(0, -1) : (R.input ?? '') + k; questionScreen(); },
     check: () => answer(R.input.replace(/−/g, '-')),
     cont: () => nextPart(),
-    calc: () => calculator(), pause: () => pauseScreen(),
+    reread: () => readScreen(true), pause: () => pauseScreen(),
     clear: () => { const c = document.getElementById('scratch'); c?.getContext('2d').clearRect(0, 0, c.width, c.height); R.scratch = null; },
     mic: (el) => dictate(el),
     submitTyped: () => submitTyped(),
   });
-  setupScratch(); setupTyped(); tickTimer();
+  setupScratch(); setupTyped(); setupCalc(); tickTimer();
 }
 
 async function answer(given) {
@@ -254,7 +305,7 @@ async function nextPart() {
 async function nextQuestion(forfeited) {
   const R = S.run, Q = R.qs[R.qi];
   await rpc('finish_question', { p_session: R.s.id, p_question: Q.id, p_seconds: Math.round((Date.now() - R.t0) / 1000), p_forfeited: forfeited });
-  Object.assign(R, { qi: R.qi + 1, pi: 0, done: [], input: '', typed: '', dictated: 0, possibly: false, t0: Date.now(), scratch: null });
+  Object.assign(R, { qi: R.qi + 1, pi: 0, done: [], input: '', typed: '', dictated: 0, possibly: false, t0: Date.now(), scratch: null, read: false, urls: null, fb: null, calc: '' });
   if (R.qi >= R.qs.length) return finishSession(false);
   questionScreen();
 }
@@ -317,29 +368,6 @@ function setupScratch() {
 function tickTimer() {
   clearInterval(tickTimer._i);
   tickTimer._i = setInterval(() => { const el = document.getElementById('qt'); if (!el || !S.run) return clearInterval(tickTimer._i); el.textContent = fmtTime((Date.now() - S.run.t0) / 1000); }, 1000);
-}
-
-// Calculator: digits, + − × ÷, brackets, powers, √, π. Evaluated safely (only these characters).
-function calculator() {
-  let expr = '';
-  const m = document.createElement('div'); m.className = 'modal';
-  const keys = ['7', '8', '9', '÷', '(', '4', '5', '6', '×', ')', '1', '2', '3', '−', '^', '0', '.', 'π', '+', '√', 'C', '⌫', 'Close', '='];
-  const draw = (out = '') => {
-    m.innerHTML = `<div class="sheet"><div class="answer-display">${esc(expr) || '0'}${out !== '' ? ` <span class="muted">= ${esc(out)}</span>` : ''}</div>
-      <div class="keypad">${keys.map((k) => `<button data-k="${k}" ${k === '=' ? 'class="solid"' : ''} ${k === 'Close' ? 'style="grid-column:span 2"' : ''}>${k}</button>`).join('')}</div></div>`;
-  };
-  const evaluate = () => {
-    let s = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/π/g, '(Math.PI)').replace(/√\(/g, 'Math.sqrt(').replace(/√([0-9.]+)/g, 'Math.sqrt($1)').replace(/\^/g, '**');
-    if (/[^0-9+\-*/().MathPIsqrt ]/.test(s)) return 'Error';
-    try { const v = Function(`"use strict";return (${s})`)(); return Number.isFinite(v) ? +v.toPrecision(10) + '' : 'Error'; } catch { return 'Error'; }
-  };
-  m.addEventListener('click', (e) => {
-    const k = e.target.dataset?.k; if (e.target === m) return m.remove(); if (!k) return;
-    if (k === 'Close') return m.remove();
-    if (k === 'C') expr = ''; else if (k === '⌫') expr = expr.slice(0, -1); else if (k === '=') return draw(evaluate()); else expr += k;
-    draw();
-  });
-  draw(); document.body.appendChild(m);
 }
 
 function pauseScreen() {
@@ -428,6 +456,7 @@ async function parentHome() {
   const me = S.profile;
   const kids = await q(sb.from('profiles').select('*').eq('parent_id', me.id));
   const ids = kids.map((k) => k.id);
+  const passages = await q(sb.from('passages').select('*').order('id'));
   const [sums, typed, ex, br, settings] = await Promise.all([
     Promise.all(kids.map((k) => rpc('student_summary', { p_student: k.id }))),
     ids.length ? q(sb.from('typed_answers').select('id,student_id,created_at,word_count').in('student_id', ids).eq('status', 'pending').order('created_at')) : [],
@@ -452,6 +481,11 @@ async function parentHome() {
     <h2>Left the app</h2>
     <div class="card" style="gap:0">${br.map((b) => `<div class="list-row"><span>${esc(name[b.student_id])} · ${new Date(b.created_at).toLocaleString('en-IE', { dateStyle: 'short', timeStyle: 'short' })} · ${b.outcome === 'session_ended' ? 'session ended' : 'question lost'} · −${b.points_lost}</span>
       <button style="min-height:36px" data-act="reverse" data-id="${b.id}">Reverse</button></div>`).join('') || '<span class="muted small">No breaches.</span>'}</div>
+    <h2>Reading texts (private)</h2>
+    ${passages.map((p) => `<form class="card" data-act="upload" data-id="${p.id}">
+      <div class="row between"><b style="font-size:14px">${esc(p.title)}</b><span class="small ${p.images.length ? 'plus' : 'minus'}">${p.images.length ? `${p.images.length} image${p.images.length > 1 ? 's' : ''}` : 'Not added'}</span></div>
+      <label>Images in reading order (screenshots or photos of the text)<input name="files" type="file" accept="image/*" multiple required></label>
+      <button type="submit">${p.images.length ? 'Replace images' : 'Upload'}</button></form>`).join('') || '<span class="muted small">No reading texts yet.</span>'}
     <h2>Settings</h2>
     <form class="card" data-act="pin"><label>Parent PIN (4–8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required></label><button type="submit">${settings.pin_hash ? 'Change PIN' : 'Set PIN'}</button></form>
     <form class="card" data-act="rates">
@@ -465,6 +499,19 @@ async function parentHome() {
     decline: async (el) => { await rpc('decide_exchange', { p_id: +el.dataset.id, p_approve: false }); parentHome(); },
     paid: async (el) => { await rpc('mark_paid', { p_id: +el.dataset.id }); parentHome(); },
     reverse: async (el) => { await rpc('reverse_breach', { p_id: +el.dataset.id }); toast('Reversed: points restored.'); parentHome(); },
+    upload: async (f) => {
+      const files = [...f.files.files]; if (!files.length) return;
+      toast('Uploading…');
+      const paths = [];
+      for (const [i, file] of files.entries()) {
+        const path = `${f.dataset.id}/${Date.now()}-${i}.${(file.name.split('.').pop() || 'png').toLowerCase()}`;
+        const { error } = await sb.storage.from('passages').upload(path, file, { contentType: file.type });
+        if (error) return toast(error.message);
+        paths.push(path);
+      }
+      await rpc('set_passage_images', { p_id: +f.dataset.id, p_images: paths });
+      S.passages = {}; toast('Text saved.'); parentHome();
+    },
     pin: async (f) => { await rpc('set_pin', { p_pin: f.pin.value }); toast('PIN saved.'); parentHome(); },
     rates: async (f) => { await rpc('update_settings', { p_rate: +f.rate.value, p_min: +f.min.value, p_max: +f.max.value }); toast('Saved.'); parentHome(); },
   });
