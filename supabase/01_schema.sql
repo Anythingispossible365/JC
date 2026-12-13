@@ -20,7 +20,8 @@ create table if not exists parent_settings (
   pin_hash text,
   points_per_euro int not null default 20 check (points_per_euro > 0),
   min_exchange int not null default 50 check (min_exchange >= 0),
-  monthly_max_eur numeric(8,2) not null default 20
+  monthly_max_eur numeric(8,2) not null default 20,
+  require_pin boolean not null default false
 );
 
 create table if not exists questions (
@@ -263,20 +264,28 @@ begin
   return json_build_object(
     'lifetime', life, 'spendable', greatest(life - ex, 0), 'pending_max', pend,
     'level', lvl, 'level_start', level_start(lvl), 'next_level', level_start(lvl + 1),
-    'points_per_euro', st.points_per_euro, 'min_exchange', st.min_exchange, 'monthly_max_eur', st.monthly_max_eur);
+    'points_per_euro', st.points_per_euro, 'min_exchange', st.min_exchange, 'monthly_max_eur', st.monthly_max_eur, 'require_pin', st.require_pin);
+end $$;
+
+create or replace function set_require_pin(p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update parent_settings set require_pin = p_on where parent_id = auth.uid();
+  if not found then raise exception 'Only a parent can change this'; end if;
 end $$;
 
 -- ───────────────────────── Sessions ─────────────────────────
 
 create or replace function start_session(p_subjects text[], p_size int, p_pin text default null)
 returns sessions language plpgsql security definer set search_path = public, extensions as $$
-declare me profiles; ok boolean := false; h text; ids bigint[]; s sessions;
+declare me profiles; ok boolean := false; h text; req boolean; ids bigint[]; s sessions;
 begin
   select * into me from profiles where id = auth.uid() and role = 'student';
   if me.id is null then raise exception 'Only students start sessions'; end if;
   if p_size not in (1,3,5,10,20) then raise exception 'Choose 1, 3, 5, 10 or 20 questions'; end if;
-  select pin_hash into h from parent_settings where parent_id = me.parent_id;
-  if p_pin is not null then
+  select pin_hash, require_pin into h, req from parent_settings where parent_id = me.parent_id;
+  if not coalesce(req, false) then ok := true; end if;  -- trust mode: every session counts
+  if req and p_pin is not null then
     if h is null then raise exception 'Your parent has not set a PIN yet'; end if;
     ok := crypt(p_pin, h) = h;
     if not ok then raise exception 'Wrong PIN'; end if;

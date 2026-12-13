@@ -117,7 +117,7 @@ async function studentHome() {
       ${SIZES.map(([n, b]) => `<button class="size ${sel.size === n ? 'sel' : ''}" data-act="size" data-n="${n}"><b>${n}</b><span>+${b}</span></button>`).join('')}
     </div>
     <p class="small muted">Completion bonus under each size. Bigger sessions earn more.</p>
-    <div class="warn"><strong>Focus rules:</strong> Guided Access must be on for points. Leaving the app mid-question loses that question and points; twice ends the session. Wrong answers lose points.</div>
+    <div class="warn"><strong>Focus rules:</strong> ${sum.require_pin ? 'Guided Access must be on for points. ' : 'Stay in the app until you finish. '}Leaving the app mid-question loses that question and points; twice ends the session. Wrong answers lose points.</div>
     <button class="primary" data-act="start" ${sel.subjects.length ? '' : 'disabled'}>Start ${sel.size} question${sel.size > 1 ? 's' : ''}</button>
     <div class="grid2">
       <button data-act="money">Swap points · ${sum.spendable} pts</button>
@@ -127,7 +127,7 @@ async function studentHome() {
     subj: (el) => { const s = el.dataset.s; sel.subjects = sel.subjects.includes(s) ? sel.subjects.filter((x) => x !== s) : [...sel.subjects, s]; studentHome(); },
     random: () => { sel.subjects = [...SUBJECTS]; studentHome(); },
     size: (el) => { sel.size = +el.dataset.n; studentHome(); },
-    start: () => pinScreen(),
+    start: () => (sum.require_pin ? pinScreen() : startSession(null)),   // PIN / Guided Access check only when the parent switches it on
     money: () => exchangeScreen(), history: () => progressScreen(),
     out: () => sb.auth.signOut(),
   });
@@ -467,7 +467,7 @@ async function parentHome() {
   const name = Object.fromEntries(kids.map((k) => [k.id, k.display_name]));
   view(`
     <div class="row between"><div><div class="small muted">Parent view</div><h1>Hi ${esc(me.display_name)}</h1></div><button class="ghost" data-act="out">Sign out</button></div>
-    ${!settings.pin_hash ? '<div class="warn"><strong>Set your parent PIN</strong> in Settings below. Sessions only earn points when started with it.</div>' : ''}
+    ${settings.require_pin && !settings.pin_hash ? '<div class="warn"><strong>Set your parent PIN</strong> in Settings below. Sessions only earn points when started with it.</div>' : ''}
     <div class="card"><div class="row between"><span>Invite code for your child</span><b style="font-size:20px;letter-spacing:.1em">${esc(me.invite_code)}</b></div>
       <span class="small muted">They enter this when creating their account.</span></div>
     ${kids.map((k, i) => `<div class="card"><div class="row between"><b>${esc(k.display_name)}</b><span class="pill">Lvl ${sums[i].level}</span></div>
@@ -487,7 +487,10 @@ async function parentHome() {
       <label>Images in reading order (screenshots or photos of the text)<input name="files" type="file" accept="image/*" multiple required></label>
       <button type="submit">${p.images.length ? 'Replace images' : 'Upload'}</button></form>`).join('') || '<span class="muted small">No reading texts yet.</span>'}
     <h2>Settings</h2>
-    <form class="card" data-act="pin"><label>Parent PIN (4–8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required></label><button type="submit">${settings.pin_hash ? 'Change PIN' : 'Set PIN'}</button></form>
+    <div class="card"><div class="row between"><span style="font-size:14px">Require parent PIN (Guided Access) to start a session</span>
+      <button class="${settings.require_pin ? 'solid' : ''}" style="min-height:40px" data-act="reqpin">${settings.require_pin ? 'On' : 'Off'}</button></div>
+      <span class="small muted">${settings.require_pin ? 'Sessions only earn points when started with your PIN.' : 'Off: trust mode. Every session earns points; leaving the app is still penalised.'}</span></div>
+    <form class="card" data-act="pin"><label>Parent PIN (4–8 digits, only used when the setting above is on)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required></label><button type="submit">${settings.pin_hash ? 'Change PIN' : 'Set PIN'}</button></form>
     <form class="card" data-act="rates">
       <div class="grid3"><label>Points per €1<input name="rate" type="number" min="1" value="${settings.points_per_euro}"></label>
       <label>Min swap<input name="min" type="number" min="0" value="${settings.min_exchange}"></label>
@@ -512,6 +515,7 @@ async function parentHome() {
       await rpc('set_passage_images', { p_id: +f.dataset.id, p_images: paths });
       S.passages = {}; toast('Text saved.'); parentHome();
     },
+    reqpin: async () => { await rpc('set_require_pin', { p_on: !settings.require_pin }); parentHome(); },
     pin: async (f) => { await rpc('set_pin', { p_pin: f.pin.value }); toast('PIN saved.'); parentHome(); },
     rates: async (f) => { await rpc('update_settings', { p_rate: +f.rate.value, p_min: +f.min.value, p_max: +f.max.value }); toast('Saved.'); parentHome(); },
   });

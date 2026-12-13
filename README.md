@@ -45,6 +45,6 @@ English passages are not stored in the app: the student reads the text in the pr
 - Completion bonus: 3 → +10, 5 → +25, 10 → +60, 20 → +150.
 - Leaving the app: under 5 s once = warning; first time = question lost and −10% of session points;
   second time = session ended, its points lost and −25. Never below the start of the current level.
-- Sessions earn points only when started with the parent PIN (Guided Access on).
+- Trust mode (default): every session earns points. A parent can switch on "Require parent PIN" so sessions only count when started with the PIN (Guided Access on).
 - Typed answers: parent picks H1–H8 (H1 = 100% … H8 = 15% of max points).
 - Swaps: default 20 points = €1, minimum 50 points, €20/month. Swapping never lowers the level.
