@@ -519,3 +519,9 @@ end $$;
 
 -- Lock down: only signed-in users may call functions; anonymous visitors may not.
 revoke execute on all functions in schema public from anon;
+
+-- Signed-in users may read tables (row rules above decide which rows) and call the functions.
+grant usage on schema public to authenticated;
+grant select on all tables in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
